@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fail-open-ast-audit"
+version = "0.1.0"
+description = "Find fail-open defaults in Python by AST: no imports, no execution, no network."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["ast", "static-analysis", "fail-open", "ci", "reliability", "audit"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Security",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = []
+
+[project.scripts]
+fail-open-audit = "fail_open_ast_audit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/alexisromtz-lab/fail-open-ast-audit"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fail_open_ast_audit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
