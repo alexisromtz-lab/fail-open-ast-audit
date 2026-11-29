@@ -75,9 +75,19 @@ and the same tree after the fix returns clean. Signal confirmed, noise measured.
 
 ## Use it as a gate
 
+Three lines, no install step of ours to maintain:
+
+```yaml
+- uses: alexisromtz-lab/fail-open-ast-audit@v0.1.1
+  with:
+    path: src            # the action publishes `exit-code` as an output
+```
+
+Or call the CLI directly if you already have `uv`:
+
 ```yaml
 - name: fail-open defaults
-  run: uvx --from git+https://github.com/alexisromtz-lab/fail-open-ast-audit fail-open-audit src
+  run: uvx --from git+https://github.com/alexisromtz-lab/fail-open-ast-audit@v0.1.1 fail-open-audit src
 ```
 
 `--json` emits a stable schema (`fail-open-ast-audit/1`) with per-locus findings, coverage

@@ -24,6 +24,17 @@ jobs:
       - name: dogfood (this repository must be clean)
         run: PYTHONPATH=src python -m fail_open_ast_audit.cli src
 
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: gate
+        uses: ./
+        with:
+          path: src
+      - name: the action publishes its exit code as an output
+        run: test "${{ steps.gate.outputs.exit-code }}" = "0"
+
   package:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,70 @@
+name: fail-open AST audit
+description: >-
+  Fail a Python pipeline when a default reports success nobody measured. Static AST only:
+  no imports, no execution, no network.
+author: alexisromtz-lab
+
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: Tree to measure, relative to the workspace.
+    required: false
+    default: .
+  include-tests:
+    description: Measure test directories too ("true" or "false").
+    required: false
+    default: "false"
+  exclude:
+    description: Comma-separated directory names to skip anywhere in the tree.
+    required: false
+    default: ""
+  python-version:
+    description: Interpreter that parses the sources. Use the newest one your code needs.
+    required: false
+    default: "3.12"
+
+outputs:
+  exit-code:
+    description: >-
+      0 clean · 1 blocking finding · 2 nothing measured · 3 unparsed sources · 20 usage error.
+    value: ${{ steps.audit.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: false
+    - id: audit
+      shell: bash
+      env:
+        TARGET: ${{ inputs.path }}
+        INCLUDE_TESTS: ${{ inputs.include-tests }}
+        EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -uo pipefail
+        args=("$TARGET")
+        if [ "$INCLUDE_TESTS" = "true" ]; then
+          args+=(--include-tests)
+        fi
+        if [ -n "$EXCLUDE" ]; then
+          IFS=',' read -r -a dirs <<< "$EXCLUDE"
+          for dir in "${dirs[@]}"; do
+            dir="${dir// /}"
+            if [ -n "$dir" ]; then
+              args+=(--exclude "$dir")
+            fi
+          done
+        fi
+        set +e
+        uvx --from "$GITHUB_ACTION_PATH" fail-open-audit "${args[@]}"
+        rc=$?
+        set -e
+        echo "exit-code=$rc" >> "$GITHUB_OUTPUT"
+        exit "$rc"
