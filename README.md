@@ -44,6 +44,18 @@ findings  : COLLAPSE 0 · DEFAULT_SUCCESS 0 · MARK 0 · NOTICE 0
 verdict   : clean: no fail-open default found in the measured population
 ```
 
+That table was measured with `--include-tests`. The default skips test directories and
+then says so in the verdict itself, with the remainder spelled out — pydantic's own tree
+is 2 967 test files against 196 others, so the same command without the flag measures
+68 of 3 163 sources and reads:
+
+```
+verdict   : clean: no fail-open default found in the measured population — measured 68
+            of 3163 sources; 3095 test file(s) were not measured (rerun with --include-tests)
+```
+
+A `0` next to a `2.2%` is not a clean tree. That sentence exists so nobody has to notice it.
+
 Files that fail to parse are listed with their syntax error, never counted as zero. If a
 subject uses syntax newer than your interpreter, raise the interpreter and re-run — the
 hint is printed for exactly that reason.

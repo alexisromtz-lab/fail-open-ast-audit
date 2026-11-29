@@ -76,6 +76,12 @@ def _render(report: Report, notices: bool, examples: int) -> str:
         2: "nothing measured: no .py source under this root",
         3: "partial: some sources could not be parsed, so the count is a lower bound",
     }[code]
+    if report.skipped_tests:
+        verdict += (
+            f" — measured {report.sources_scanned} of {report.sources_total} sources;"
+            f" {report.skipped_tests} test file(s) were not measured"
+            " (rerun with --include-tests to cover them)"
+        )
     lines.append("")
     lines.append(f"verdict   : {verdict}")
     lines.append(f"exit      : {code}")

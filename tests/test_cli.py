@@ -44,5 +44,17 @@ def test_multiple_trees_take_the_most_severe_code(tmp_path, capsys):
     assert len(payload["reports"]) == 2
 
 
+def test_a_clean_verdict_carries_the_population_it_did_not_measure(tmp_path, capsys):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "guards.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_guards.py").write_text("y = 2\n", encoding="utf-8")
+    assert main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 of 2 sources" in out
+    assert "1 test file(s) were not measured" in out
+    assert "--include-tests" in out
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(0)
