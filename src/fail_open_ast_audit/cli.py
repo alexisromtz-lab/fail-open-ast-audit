@@ -6,10 +6,19 @@ import argparse
 import json
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from . import __version__
-from .detector import Report, exit_code, scan_source, scan_tree
+from .detector import (
+    FORMS,
+    INSTRUMENT,
+    Report,
+    exit_code,
+    scan_artifact,
+    scan_source,
+    scan_tree,
+)
 
 RC_MEASURED_CLEAN = 0
 RC_BLOCKING = 1
@@ -21,26 +30,33 @@ MAX_EXAMPLES = 8
 
 
 def _render(report: Report, notices: bool, examples: int) -> str:
-    counts = {
-        "COLLAPSE": report.count("COLLAPSE"),
-        "DEFAULT_SUCCESS": report.count("DEFAULT_SUCCESS"),
-    }
-    marks, notice_count = report.count("MARK"), report.count("NOTICE")
+    def breakdown(kinds) -> str:
+        return " · ".join(f"{kind} {report.count(kind)}" for kind in kinds)
+
+    subject = "artifact" if report.subject == "artifact" else "tree"
+    stratum_1 = breakdown(("COLLAPSE", FORMS["F1"], FORMS["F2"]))
+    stratum_2 = breakdown((FORMS["F4"], FORMS["F5"], FORMS["F3"], FORMS["F6"]))
     lines = [
         f"root      : {report.root}",
+        f"instrument: {INSTRUMENT} {__version__} · subject {subject}",
         (
             f"sources   : {report.sources_scanned} of {report.sources_total} .py scanned"
             f" ({report.coverage:.1%}) · {report.skipped_tests} test file(s) skipped"
             f" · {len(report.unparsed)} unparsed"
         ),
         f"measured  : {report.seconds:.2f}s",
-        f"findings  : COLLAPSE {counts['COLLAPSE']} · DEFAULT_SUCCESS {counts['DEFAULT_SUCCESS']}"
-        f" · MARK {marks} · NOTICE {notice_count}",
+        f"stratum 1 : {report.stratum(1)} blocks by default · {stratum_1}",
+        f"stratum 2 : {report.stratum(2)} blocks only on --strict · {stratum_2}",
+        f"findings  : MARK {report.count('MARK')} · NOTICE {report.count('NOTICE')}",
     ]
-    blocking = [f for f in report.findings if f.blocking]
+    blocking = report.blocking()
     if blocking:
         lines.append("")
-        lines.append("blocking findings")
+        lines.append(
+            "blocking findings (stratum 1"
+            + (", promoted by --strict" if report.strict else "")
+            + ")"
+        )
         for finding in blocking[:examples]:
             shown = finding.default
             if isinstance(shown, str):
@@ -50,7 +66,8 @@ def _render(report: Report, notices: bool, examples: int) -> str:
         if len(blocking) > examples:
             lines.append(f"  ... {len(blocking) - examples} more (use --json for the full list)")
     if notices:
-        rest = [f for f in report.findings if not f.blocking]
+        blocked = {id(f) for f in blocking}
+        rest = [f for f in report.findings if id(f) not in blocked]
         if rest:
             lines.append("")
             lines.append("informational")
@@ -72,10 +89,15 @@ def _render(report: Report, notices: bool, examples: int) -> str:
     code = exit_code(report)
     verdict = {
         0: "clean: no fail-open default found in the measured population",
-        1: "blocking: a default asserts a result nobody measured",
+        1: "blocking: a failure path is read as success",
         2: "nothing measured: no .py source under this root",
         3: "partial: some sources could not be parsed, so the count is a lower bound",
     }[code]
+    if report.stratum(2) and not report.strict:
+        verdict += (
+            f" — {report.stratum(2)} stratum-2 finding(s) recorded, not blocking;"
+            " rerun with --strict to promote them"
+        )
     if report.skipped_tests:
         verdict += (
             f" — measured {report.sources_scanned} of {report.sources_total} sources;"
@@ -105,6 +127,24 @@ def _self_test() -> int:
         ("def f(xs):\n    return sum(x for x in xs if x)\n", ["NOTICE"]),
         ("def f(d):\n    return d.get('no_medido', None)\n", ["COLLAPSE"]),
         ("def f(d):\n    return d['no_medido'] or 0\n", ["COLLAPSE"]),
+        # stratum 1: the two forms whose lexicon names a verdict
+        ("def f(d):\n    if not d.get('errors', []):\n        return True\n", ["ERROR_NEGADO"]),
+        ("def f(t):\n    return t.get('success', True)\n", ["DEFAULT_SUCCESS"]),
+        # stratum 2: shape-compatible, counted always, blocking only on --strict
+        ("def f(d):\n    return all(x for x in d.get('checks', []))\n", ["ALL_VACUO"]),
+        ("def f(xs):\n    return all(x for x in xs or [])\n", ["ALL_VACUO"]),
+        (
+            "def f():\n    try:\n        g()\n    except Exception:\n        return True\n",
+            ["EXCEPT_TRUE"],
+        ),
+        # a handler that raises is not fail-open, whatever else it does
+        ("def f():\n    try:\n        g()\n    except Exception:\n        raise\n", []),
+        # stratum 2: counted always, blocking only on --strict
+        (
+            "def f():\n    try:\n        g()\n    except ImportError:\n        pass\n",
+            ["EXCEPT_PASS"],
+        ),
+        ("def f(x):\n    assert x > 0\n    return x\n", ["ASSERT_VALIDACION"]),
     ]
     failures = 0
     for snippet, expected in cases:
@@ -134,18 +174,52 @@ def _self_test() -> int:
         if report.skipped_tests != 1:
             failures += 1
             print(f"self-test FAIL: tree scan expected 1 skipped test, got {report.skipped_tests}")
+        if (report.stratum(1), report.stratum(2)) != (1, 0):
+            failures += 1
+            print(f"self-test FAIL: strata expected 1/0, got {report.stratum(1)}/{report.stratum(2)}")
         if exit_code(report) != RC_BLOCKING:
             failures += 1
             print(f"self-test FAIL: exit code expected {RC_BLOCKING}, got {exit_code(report)}")
+        if report.as_dict()["instrument"] != {"name": INSTRUMENT, "version": __version__}:
+            failures += 1
+            print("self-test FAIL: the receipt does not publish the instrument version")
         (root / "vacuum").mkdir()
         clean = scan_tree(root / "vacuum")
         if exit_code(clean) != RC_NOTHING_MEASURED:
             failures += 1
             print(f"self-test FAIL: empty universe expected {RC_NOTHING_MEASURED}, got {exit_code(clean)}")
+        (root / "quiet").mkdir()
+        (root / "quiet" / "a.py").write_text(
+            "def f():\n    try:\n        g()\n    except ImportError:\n        pass\n", encoding="utf-8"
+        )
+        if exit_code(scan_tree(root / "quiet")) != RC_MEASURED_CLEAN:
+            failures += 1
+            print("self-test FAIL: stratum 2 must not block without --strict")
+        if exit_code(scan_tree(root / "quiet", strict=True)) != RC_BLOCKING:
+            failures += 1
+            print("self-test FAIL: --strict must promote stratum 2 to blocking")
+    with tempfile.TemporaryDirectory() as tmp:
+        wheel = Path(tmp) / "demo-0.0.1-py3-none-any.whl"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr(
+                "demo/guards.py",
+                "def f(tool_use):\n    return tool_use.get('success', True)\n",
+            )
+            archive.writestr("demo/good.py", "def f(x):\n    return x\n")
+        artifact = scan_artifact(wheel)
+        if artifact.subject != "artifact" or artifact.sources_scanned != 2:
+            failures += 1
+            print(f"self-test FAIL: wheel scan expected 2 sources, got {artifact.sources_scanned}")
+        if artifact.coverage != 1.0 or exit_code(artifact) != RC_BLOCKING:
+            failures += 1
+            print("self-test FAIL: wheel scan must measure every member and block on DEFAULT_SUCCESS")
+        if sorted(p.name for p in Path(tmp).iterdir()) != [wheel.name]:
+            failures += 1
+            print("self-test FAIL: the wheel was extracted to disk")
     if failures:
         print(f"self-test: {failures} failure(s)")
         return 1
-    print(f"self-test: {len(cases)} snippet(s) + 5 tree assertion(s) OK")
+    print(f"self-test: {len(cases)} snippet(s) + 10 tree/artifact assertion(s) OK")
     return 0
 
 
@@ -153,11 +227,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fail-open-audit",
         description=(
-            "Statically find fail-open defaults in Python: unmeasured values collapsed into a "
-            "zero, and verdict keys that default to success. Read-only, no imports, no network."
+            "Statically find fail-open defaults in Python: six forms of the family, split in a "
+            "blocking stratum and a reporting stratum. Reads a tree or a .whl; no imports, "
+            "no extraction, no network."
         ),
     )
-    parser.add_argument("paths", nargs="*", help="one or more trees to measure (default: .)")
+    parser.add_argument(
+        "paths", nargs="*", help="one or more trees or .whl files to measure (default: .)"
+    )
     parser.add_argument("--json", action="store_true", help="machine-readable report on stdout")
     parser.add_argument("--include-tests", action="store_true", help="measure test directories too")
     parser.add_argument(
@@ -166,6 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="DIR",
         help="skip a directory name anywhere in the tree (repeatable)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="promote stratum 2 (except-true, vacuous all, except-pass, assert) to blocking",
     )
     parser.add_argument("--notices", action="store_true", help="show MARK and NOTICE examples")
     parser.add_argument("--examples", type=int, default=MAX_EXAMPLES, help="examples per section")
@@ -187,7 +269,12 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"error: no such path: {', '.join(missing)}", file=sys.stderr)
         return RC_USAGE
     reports = [
-        scan_tree(p, include_tests=args.include_tests, excludes=args.exclude) for p in targets
+        scan_artifact(p, strict=args.strict)
+        if p.is_file() and p.suffix == ".whl"
+        else scan_tree(
+            p, include_tests=args.include_tests, excludes=args.exclude, strict=args.strict
+        )
+        for p in targets
     ]
     if args.json:
         payload = reports[0].as_dict() if len(reports) == 1 else {"reports": [r.as_dict() for r in reports]}
