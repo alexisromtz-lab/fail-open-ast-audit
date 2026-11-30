@@ -127,23 +127,31 @@ construction, so coverage is 1.0 and there is no test-directory remainder to exp
 
 | subject | wheel | `.py` | stratum 1 | stratum 2 | seconds |
 |---|---|---:|---:|---:|---:|
-| `crewAIInc/crewAI` | 1.15.45 | 546 | **6** | 71 | 1.70 |
-| `PrefectHQ/prefect` | 3.9.5 | 866 | 0 | 555 | 1.86 |
-| `stripe/stripe-python` | 17.1.0 | 1 661 | 0 | 24 | 1.59 |
-| `litestar-org/litestar` | 2.25.0 | 374 | 0 | 15 | 0.56 |
-| `temporalio/sdk-python` | 1.37.0 | 371 | 0 | 58 | 0.69 |
-| `dbt-labs/dbt-core` | 1.12.7 | 231 | 0 | 144 | 0.90 |
-| `encode/httpx` | 0.29.0 | 23 | 0 | 30 | 0.11 |
+| `crewAIInc/crewAI` | 1.15.45 | 546 | **6** | 71 | 1.37 |
+| `PrefectHQ/prefect` | 3.9.5 | 866 | 0 | 555 | 2.53 |
+| `stripe/stripe-python` | 17.1.0 | 1 661 | 0 | 24 | 2.62 |
+| `dagster-io/dagster` | 1.13.31 | 809 | 0 | 353 | 2.17 |
+| `litestar-org/litestar` | 2.25.0 | 374 | 0 | 15 | 0.79 |
+| `temporalio/sdk-python` | 1.37.0 | 371 | 0 | 58 | 1.40 |
+| `dbt-labs/dbt-core` | 1.12.7 | 231 | 0 | 144 | 0.59 |
+| `getsentry/sentry-python` | 3.0.1 | 201 | 0 | 98 | 0.57 |
+| `celery/celery` | 5.7.0 | 161 | 0 | 163 | 1.24 |
+| `fastapi-users/fastapi-users` | 15.0.5 | 35 | 0 | 8 | 0.19 |
+| `encode/httpx` | 0.29.0 | 23 | 0 | 30 | 0.26 |
+| `tiangolo/sqlmodel` | — | — | — | — | — |
 
-4 072 production files in 7.4 s of engine time. Six stratum-1 blocks, all of them inside one
+5 278 production files in 13.7 s of engine time. Six stratum-1 blocks, all of them inside one
 module of one subject — `crewai/experimental/evaluation/metrics/tools_metrics.py:180, 192,
-331, 352` — and silence on the other 3 526 files.
+331, 352` — and silence on the other 5 277 files. `sqlmodel` is a row and not a zero: its artifact
+could not be fetched in this window, so it is reported `NO_MEDIDO`.
 
-That is the measurement behind the strata. Before it, `EXCEPT_TRUE` and `ALL_VACUO` blocked
-too: prefect alone produced 7 of them (`except PermissionError: return True` around
-`os.kill(pid, 0)`, where `True` means *do not reap the process* — the safe answer) and none
-was a defect. A gate that reds a healthy release on the first run gets switched off on the
-second, so the blocking set is now only the forms whose vocabulary names a verdict.
+That is the measurement behind the strata, and it was taken against a wider population than the
+first cut. `EXCEPT_TRUE` (`except: return True`) appears 17 times across four healthy subjects —
+prefect 6, celery 7, dagster 3, sentry-sdk 1 — and none of them is a defect: prefect's sit around
+`os.kill(pid, 0)`, where `True` means *do not reap the process*, which is the safe answer.
+`ALL_VACUO` appears once, in a caller that already guards emptiness. A gate that reds a healthy
+release on the first run gets switched off on the second, so the blocking set is only the forms
+whose vocabulary names a verdict.
 
 ## Measured on real trees (v0.1.2, one form)
 
