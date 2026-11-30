@@ -1,7 +1,7 @@
 name: fail-open AST audit
 description: >-
   Fail a Python pipeline when a default reports success nobody measured. Static AST only:
-  no imports, no execution, no network.
+  no imports, no execution, no network. Trees, single files, and .whl artifacts in place.
 author: alexisromtz-lab
 
 branding:
@@ -10,9 +10,13 @@ branding:
 
 inputs:
   path:
-    description: Tree to measure, relative to the workspace.
+    description: Tree, file, or .whl archive to measure, relative to the workspace.
     required: false
     default: .
+  strict:
+    description: Also block on the stratum-2 forms (except-true, vacuous all, except-pass, assert).
+    required: false
+    default: "false"
   include-tests:
     description: Measure test directories too ("true" or "false").
     required: false
@@ -45,11 +49,15 @@ runs:
       shell: bash
       env:
         TARGET: ${{ inputs.path }}
+        STRICT: ${{ inputs.strict }}
         INCLUDE_TESTS: ${{ inputs.include-tests }}
         EXCLUDE: ${{ inputs.exclude }}
       run: |
         set -uo pipefail
         args=("$TARGET")
+        if [ "$STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
         if [ "$INCLUDE_TESTS" = "true" ]; then
           args+=(--include-tests)
         fi
